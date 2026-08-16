@@ -5,17 +5,13 @@ import type { ToolExecutionResult } from './tools';
 
 /**
  * ==============================================================================
- * TUTORIAL: REACT AGENT EXECUTOR LOOP
+ * TUTORIAL: REACT AGENT EXECUTOR (PYTHON BACKEND + CLIENT FALLBACK)
  * ==============================================================================
  * 
- * ReAct stands for Reasoning + Acting.
- * Unlike a simple chatbot that just responds with static text, a ReAct Agent:
- * 1. Analyzes the user's intent ("User wants a romantic beach hotel in Bali under $300").
- * 2. Retrieves domain context via RAG (Retrieval-Augmented Generation).
- * 3. Formulates a "Thought": "I need to call search_hotels with destination=Bali and max_price=300."
- * 4. Executes the "Action": Tool execution against our hotel database.
- * 5. Processes the "Observation": "Found Ayu Maya Sanctuary at $280/night."
- * 6. Generates the "Final Response" to the user with interactive UI card actions!
+ * In a production full-stack AI system:
+ * 1. The React client attempts to query the Python FastAPI backend (http://localhost:8000/api/chat).
+ * 2. If the Python server is running, it handles Python RAG & LangChain agent execution!
+ * 3. If the Python server is offline, the client-side TypeScript engine handles the query seamlessly!
  * ==============================================================================
  */
 
@@ -31,6 +27,42 @@ export async function processAgentMessage(
   userQuery: string,
   hotels: Hotel[]
 ): Promise<AgentProcessResult> {
+  // ATTEMPT 1: Query Python FastAPI Backend
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500); // 2.5s timeout for local Python server
+
+    const pyResponse = await fetch('http://localhost:8000/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: userQuery }),
+      signal: controller.signal
+    });
+
+    clearTimeout(timeoutId);
+
+    if (pyResponse.ok) {
+      const data = await pyResponse.json();
+      return {
+        message: {
+          id: data.id,
+          sender: 'agent',
+          text: data.text,
+          timestamp: data.timestamp,
+          thoughtSteps: data.thoughtSteps,
+          retrievedRAGChunks: data.retrievedRAGChunks,
+          suggestedHotels: data.suggestedHotels,
+          comparisonHotelIds: data.comparisonHotelIds
+        },
+        matchedHotels: data.suggestedHotels,
+        comparisonHotelIds: data.comparisonHotelIds
+      };
+    }
+  } catch (_err) {
+    // Python backend is offline or timed out; seamlessly fallback to client-side engine!
+  }
+
+  // ATTEMPT 2: Client-side TypeScript ReAct Agent Engine (Offline Fallback)
   const messageId = `msg-${Date.now()}`;
   const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -44,7 +76,7 @@ export async function processAgentMessage(
   let toolToExecute: string | null = null;
   let toolArgs: Record<string, any> = {};
 
-  // Intent Router logic (Simulated LLM Function Calling classifier)
+  // Intent Router logic
   if (lowerQuery.includes('compare') || lowerQuery.includes('versus') || lowerQuery.includes('vs')) {
     toolToExecute = 'compare_hotels';
     toolArgs = { hotel_ids: 'hotel-bali-01, hotel-miami-02' };
